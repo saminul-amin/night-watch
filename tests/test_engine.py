@@ -225,8 +225,26 @@ async def t_audit_fixes():
     check("two gaps wait ~0.4s", waited <= 0.9, True)
 
 
+async def t_ruleset_shape():
+    cases = [
+        ("rule missing priority", lambda c: c["rules"]["rules"].append({"id": "R", "enabled": True, "text": "x"}), "MISSING_FIELD"),
+        ("rule priority string", lambda c: c["rules"]["rules"].append({"id": "R", "priority": "1", "enabled": True, "text": "x"}), "INVALID_FIELD"),
+        ("rule enabled 1", lambda c: c["rules"]["rules"].append({"id": "R", "priority": 1, "enabled": 1, "text": "x"}), "INVALID_FIELD"),
+        ("default decision ACK", lambda c: c["rules"]["default"].update(decision="ACK"), "INVALID_FIELD"),
+        ("default reason not a family", lambda c: c["rules"]["default"].update(reason="ACCOUNT_FROZEN"), "INVALID_FIELD"),
+        ("version number", lambda c: c["rules"].update(version=3), "INVALID_FIELD"),
+    ]
+    for name, mutate, code in cases:
+        ev = start("S-shape-" + name, [])
+        mutate(ev["config"])
+        check(name, await decide_event(ev), (400, {"error": code}))
+    ev = start("S-shape-ok", [])
+    ev["config"]["rules"]["rules"].append({"id": "R", "priority": -3, "enabled": False, "text": ""})
+    check("disabled rule with empty text is valid", (await decide_event(ev))[0], 200)
+
+
 async def main():
-    for t in (t_validation, t_duplicates_and_gap, t_ledger, t_internal_and_fraud_payee, t_types, t_audit_fixes):
+    for t in (t_validation, t_duplicates_and_gap, t_ledger, t_internal_and_fraud_payee, t_types, t_audit_fixes, t_ruleset_shape):
         await t()
     print(f"{N - len(FAILS)}/{N} checks passed")
     raise SystemExit(1 if FAILS else 0)

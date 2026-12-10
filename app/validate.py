@@ -137,14 +137,25 @@ def _check_value(v, chk):
         raise Invalid("INVALID_FIELD")
 
 
+DECISIONS = {"APPROVE", "HOLD", "DECLINE"}
+RULE_REASONS = {"ACCOUNT_TAKEOVER", "MULE_ACTIVITY", "SOCIAL_ENGINEERING_SCAM", "CARD_TESTING",
+                "DORMANT_REACTIVATION", "NONE"}
+DEFAULT_SPEC = {"decision": enum(DECISIONS), "reason": enum(RULE_REASONS)}
+RULE_SPEC = {"id": s, "priority": i, "enabled": b, "text": s}
+
+
 def _check_ruleset(r):
+    """Rule Language 1.1: version, default {decision, reason} and rules [{id, priority, enabled, text}]."""
     if not isinstance(r, dict):
         raise Invalid("INVALID_FIELD")
     for k in ("version", "default", "rules"):
         if r.get(k) is None:
             raise Invalid("MISSING_FIELD")
-    if not isinstance(r["rules"], list) or not isinstance(r["default"], dict):
+    if not isinstance(r["version"], str) or not isinstance(r["rules"], list):
         raise Invalid("INVALID_FIELD")
+    _check_block(r["default"], DEFAULT_SPEC)
+    for rule in r["rules"]:
+        _check_block(rule, RULE_SPEC)
 
 
 def _check_config(c):
