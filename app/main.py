@@ -58,11 +58,16 @@ async def decide_event(ev):
     return await session.submit(ev)
 
 
+def _reject_constant(name):
+    # NaN, Infinity and -Infinity are not JSON
+    raise ValueError(name)
+
+
 @app.post("/decide")
 async def decide(request: Request):
     raw = await request.body()
     try:
-        ev = json.loads(raw)
+        ev = json.loads(raw, parse_constant=_reject_constant)
     except (ValueError, UnicodeDecodeError):
         return reply(400, {"error": "MALFORMED_JSON"})
     if not isinstance(ev, dict):

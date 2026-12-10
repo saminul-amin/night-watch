@@ -83,6 +83,31 @@ TYPE_FIELDS = {
 OPTIONAL_MEMO = {"MFS_CASHOUT", "TRANSFER"}
 
 
+ENVELOPE = ("session_id", "seq", "type", "ts")  # received_at is left out: it has no order and nothing uses it
+
+
+def _listed(v, chk):
+    if isinstance(chk, dict) and isinstance(v, dict):
+        return {k: _listed(v.get(k), c) for k, c in chk.items()}
+    if chk == "COUNTERPARTY" and isinstance(v, dict):
+        out = {k: v.get(k) for k in COUNTERPARTY}
+        out["first_seen"] = v.get("first_seen")
+        return out
+    return v  # plain values, and whole rulesets / configs
+
+
+def payload_view(ev):
+    """The part of an event that identifies it for duplicate checks: the envelope (without
+    received_at), the type's own fields and memo. Unlisted fields are ignored (Problem Statement 7.2)."""
+    spec = TYPE_FIELDS.get(ev.get("type"), {})
+    view = {k: ev.get(k) for k in ENVELOPE}
+    for k, chk in spec.items():
+        view[k] = _listed(ev.get(k), chk)
+    if ev.get("type") in OPTIONAL_MEMO:
+        view["memo"] = ev.get("memo")
+    return view
+
+
 def _check_block(obj, spec):
     """Two passes so a missing field wins over an invalid one only when it is the problem."""
     if not isinstance(obj, dict):
@@ -146,10 +171,10 @@ def validate_event(ev):
     for k in ("session_id", "seq", "type", "ts", "received_at"):
         if ev.get(k) is None:
             raise Invalid("MISSING_FIELD")
-    if ev["type"] not in TYPE_FIELDS:
-        if isinstance(ev["type"], str):
-            raise Invalid("UNKNOWN_TYPE")
+    if not isinstance(ev["type"], str):
         raise Invalid("INVALID_FIELD")
+    if ev["type"] not in TYPE_FIELDS:
+        raise Invalid("UNKNOWN_TYPE")
     if not isinstance(ev["session_id"], str) or not pos_int(ev["seq"]):
         raise Invalid("INVALID_FIELD")
     t, r = parse_ts(ev["ts"]), parse_ts(ev["received_at"])

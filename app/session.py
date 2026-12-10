@@ -7,6 +7,7 @@ from .compiler import compile_ruleset, provisional_ruleset
 from .features import MONEY_IN, MONEY_OUT, FactResolver
 from .rules import run_ruleset
 from .timeutil import dhaka_hour_key, parse_ts
+from .validate import payload_view
 
 log = logging.getLogger("nightwatch.session")
 
@@ -15,7 +16,7 @@ RULES_WAIT = 7.0  # seconds a money event waits for a ruleset still compiling
 
 
 def canonical(ev):
-    return json.dumps(ev, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(payload_view(ev), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def err(status, code):
@@ -38,6 +39,7 @@ class Session:
         self.processed = {}        # seq -> event (valid processed events)
         self.done = {}             # seq -> (key, status, body)
         self.pending = {}          # seq -> (key, event, future)
+        self.arrived = {}          # seq -> loop time it arrived (pending events only)
         self.given_up = set()
         self.next_seq = 2
         self.gap_handle = None
@@ -83,6 +85,7 @@ class Session:
             return err(409, "STALE_SEQ")
         fut = asyncio.get_running_loop().create_future()
         self.pending[seq] = (key, ev, fut)
+        self.arrived[seq] = asyncio.get_running_loop().time()
         self._kick()
         return await asyncio.shield(fut)
 
@@ -95,6 +98,7 @@ class Session:
             if self.next_seq in self.pending:
                 self._cancel_gap()
                 key, ev, fut = self.pending.pop(self.next_seq)
+                self.arrived.pop(self.next_seq, None)
                 try:
                     status, body = await self._process(ev)
                 except Exception:  # noqa: BLE001
@@ -110,11 +114,17 @@ class Session:
             return
 
     def _arm_gap(self):
+        # A missing seq is known to be missing from the moment any later event arrived, so the
+        # wait is measured from the earliest waiting event. A run of lost seqs is then given up
+        # together after one gap_timeout, instead of one timeout per lost seq.
         if self.gap_handle is not None and self.gap_seq == self.next_seq:
             return
         self._cancel_gap()
+        loop = asyncio.get_running_loop()
+        since = min((self.arrived[s] for s in self.pending if s in self.arrived), default=loop.time())
+        delay = max(0.0, since + self.gap_timeout - loop.time())
         self.gap_seq = self.next_seq
-        self.gap_handle = asyncio.get_running_loop().call_later(self.gap_timeout, self._give_up, self.next_seq)
+        self.gap_handle = loop.call_later(delay, self._give_up, self.next_seq)
 
     def _cancel_gap(self):
         if self.gap_handle is not None:

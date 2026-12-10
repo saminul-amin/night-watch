@@ -192,8 +192,41 @@ async def t_types():
     check("memo y", b["decision"], "APPROVE")
 
 
+async def t_audit_fixes():
+    # list / object type: 400 INVALID_FIELD, not a crash
+    s = "S-audit"
+    await decide_event(start(s, [], gap=400))
+    for bad_type in (["LOGIN"], {"x": 1}):
+        bad = simple(s, 2, 1, "SIM_SWAP"); bad["type"] = bad_type
+        check(f"type {type(bad_type).__name__}", await decide_event(bad), (400, {"error": "INVALID_FIELD"}))
+    # duplicates: a new received_at or an unlisted field is still the same payload
+    ev2 = transfer(s, 2, 1, 100)
+    r1 = await decide_event(copy.deepcopy(ev2))
+    again = copy.deepcopy(ev2); again["received_at"] = ts(5)
+    check("dup with new received_at replays", await decide_event(again), r1)
+    again = copy.deepcopy(ev2); again["trace_id"] = "abc"; again["customer"] = dict(again["customer"], extra=1)
+    check("dup with unlisted fields replays", await decide_event(again), r1)
+    again = copy.deepcopy(ev2); again["memo"] = "hello"
+    check("dup with a new memo mismatches", await decide_event(again), (409, {"error": "PAYLOAD_MISMATCH"}))
+    # five seqs lost in a row (3..7): seq 8 is answered after one gap timeout, not five
+    t0 = time.monotonic()
+    st, body = await decide_event(transfer(s, 8, 9, 100))
+    waited = time.monotonic() - t0
+    check("run of 5 lost seqs released together", (st, body["balance_after"]), (200, 99800))
+    check("run of 5 lost seqs waits ~0.4s", 0.35 <= waited <= 0.9, True)
+    for late in (3, 7):
+        check(f"late copy of lost seq {late} is stale", await decide_event(transfer(s, late, 2, 100)),
+              (409, {"error": "STALE_SEQ"}))
+    # two gaps in one wave (10 and 12 lost, 11 and 13 arrive together): both answered after one timeout
+    t0 = time.monotonic()
+    a, b = await asyncio.gather(decide_event(transfer(s, 11, 11, 100)), decide_event(transfer(s, 13, 13, 100)))
+    waited = time.monotonic() - t0
+    check("two gaps in one wave", (a[0], b[0], b[1]["balance_after"]), (200, 200, 99600))
+    check("two gaps wait ~0.4s", waited <= 0.9, True)
+
+
 async def main():
-    for t in (t_validation, t_duplicates_and_gap, t_ledger, t_internal_and_fraud_payee, t_types):
+    for t in (t_validation, t_duplicates_and_gap, t_ledger, t_internal_and_fraud_payee, t_types, t_audit_fixes):
         await t()
     print(f"{N - len(FAILS)}/{N} checks passed")
     raise SystemExit(1 if FAILS else 0)
