@@ -1,0 +1,4 @@
+__pycache__/
+.git/
+.env
+rule_cache.json
