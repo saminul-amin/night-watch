@@ -38,6 +38,16 @@ python -m tests.parser_corpus
 python -m tests.run_independent
 ```
 
+## Deployment
+
+The service runs on a Ubuntu VPS behind Caddy, which provides HTTPS:
+
+- `deploy/night-watch.service`: systemd unit, uvicorn on `127.0.0.1:8100`, one worker, restarts on failure, 512 MB memory cap.
+- `deploy/night-watch.caddy`: Caddy site that proxies the public hostname to the service and gets its certificate automatically.
+- `deploy/deploy.sh <ssh-host>`: copies the current commit to the server and restarts the service.
+
+First-time setup on the server: create a `nightwatch` system user, a virtual environment in `/opt/night-watch/venv`, copy the unit to `/etc/systemd/system/` and the site file to `/etc/caddy/sites/`, then `systemctl enable --now night-watch` and `systemctl reload caddy`.
+
 ## Settings
 
 | Variable | Default | Meaning |

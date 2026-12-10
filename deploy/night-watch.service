@@ -1,0 +1,25 @@
+[Unit]
+Description=Night Watch rule engine (Byte City AI Hackathon)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=nightwatch
+Group=nightwatch
+WorkingDirectory=/opt/night-watch/app-src
+StateDirectory=night-watch
+Environment=NW_CACHE_FILE=/var/lib/night-watch/rule_cache.json
+Environment=PYTHONUNBUFFERED=1
+# One worker only: every night lives in this process memory.
+ExecStart=/opt/night-watch/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8100 --workers 1 --log-level warning --timeout-keep-alive 75
+Restart=always
+RestartSec=2
+MemoryMax=512M
+LimitNOFILE=65536
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

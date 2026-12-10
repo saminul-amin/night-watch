@@ -1,0 +1,5 @@
+# Night Watch API (Byte City AI Hackathon, Mission 01)
+200-97-184-83.sslip.io {
+	import secure
+	reverse_proxy 127.0.0.1:8100
+}
