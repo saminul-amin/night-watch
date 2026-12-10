@@ -68,7 +68,7 @@ Run exactly one worker: all state is in memory.
 - Python 3.11, FastAPI, uvicorn (one worker, all state in memory), asyncio.
 - Optional: the `anthropic` Python SDK (Claude) and `httpx` (to call a local Ollama server).
 
-## Credits and AI use
+## Credits
 
 | What | Used for |
 |---|---|
@@ -76,6 +76,5 @@ Run exactly one worker: all state is in memory.
 | [httpx](https://www.python-httpx.org/) | Calls to a local Ollama server |
 | [anthropic](https://github.com/anthropics/anthropic-sdk-python) SDK, Claude Opus 5.5 (`claude-opus-5-5`) | Optional runtime step: compiles rule texts the parser can't read (only when an API key is set; the deployed service runs without one) |
 | [Ollama](https://ollama.com/) with Qwen2.5 7B (`qwen2.5:7b`) | Optional runtime step: local model for rule texts the parser can't read (off by default) |
-| **Claude Code** (Anthropic, Claude Opus 5.5) | AI coding assistant used during the event to write and test the code |
 
 All code was written during the event window on 10 Dec 2026. The deployed service decides every event with the hand-written parser and engine; no AI model is called at runtime unless the variables above are set.
