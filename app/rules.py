@@ -186,8 +186,12 @@ def run_ruleset(ruleset, resolver):
         return d["decision"], [d["reason"]], [], False, facts
 
     decision = max((r["then"]["decision"] for r in matched), key=lambda d: SEVERITY[d])
+    # Organisers' clarification: reasons come only from matched rules whose decision is the
+    # winning decision; evaluation order, no repeats, ["NONE"] when nothing is left to report.
     reasons = []
     for r in matched:
+        if r["then"]["decision"] != decision:
+            continue
         reason = r["then"]["reason"]
         if reason != "NONE" and reason not in reasons:
             reasons.append(reason)

@@ -25,7 +25,7 @@ Real-time rule engine for the Byte City Bank Night Watch problem (RUET CSE Fest 
   3. Claude, only if `ANTHROPIC_API_KEY` is set;
   4. a local model through Ollama, only if `NW_LOCAL_MODEL` is set.
   Any keyword a model invents is rejected. A payment that needs rules waits at most 7 s after the ruleset arrived; after that it uses the rules the parser could read.
-- **Decision when several rules match:** the strictest decision wins (DECLINE > HOLD > APPROVE); `reason_codes` lists the matched rules' reasons in evaluation order without duplicates.
+- **Decision when several rules match** (as clarified by the organisers): the strictest decision wins (DECLINE > HOLD > APPROVE); `reason_codes` lists, in evaluation order and without duplicates, the reasons of the matched rules whose decision is the winning one. `NONE` is left out when another reason is present. `matched_rules` still lists every matched rule.
 
 ## Run locally
 

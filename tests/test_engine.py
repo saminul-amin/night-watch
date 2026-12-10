@@ -23,6 +23,18 @@ RULES = {
     "T-notin": {"when": {"not": {"fact": "event.memo", "op": "neq", "value": "x"}},
                 "then": {"decision": "HOLD", "reason": "NONE", "freeze": False}, "stop": False},
 }
+RULES.update({
+    "C-decline-mule": {"when": {"fact": "event.amount", "op": "gte", "value": 500},
+                       "then": {"decision": "DECLINE", "reason": "MULE_ACTIVITY", "freeze": False}, "stop": False},
+    "C-hold-ato": {"when": {"fact": "event.amount", "op": "gte", "value": 500},
+                   "then": {"decision": "HOLD", "reason": "ACCOUNT_TAKEOVER", "freeze": False}, "stop": False},
+    "C-decline-scam": {"when": {"fact": "event.amount", "op": "gte", "value": 500},
+                       "then": {"decision": "DECLINE", "reason": "SOCIAL_ENGINEERING_SCAM", "freeze": False}, "stop": False},
+    "C-approve-none": {"when": {"fact": "event.amount", "op": "gte", "value": 500},
+                       "then": {"decision": "APPROVE", "reason": "NONE", "freeze": False}, "stop": False},
+    "C-hold-none": {"when": {"fact": "event.amount", "op": "gte", "value": 500},
+                    "then": {"decision": "HOLD", "reason": "NONE", "freeze": False}, "stop": False},
+})
 compiler._cache.update(RULES)
 
 FAILS = []
@@ -243,8 +255,34 @@ async def t_ruleset_shape():
     check("disabled rule with empty text is valid", (await decide_event(ev))[0], 200)
 
 
+async def t_clarifications():
+    # 1 + 2: strictest decision wins; reasons only from rules with that decision, in evaluation order
+    s = "S-clar-1"
+    await decide_event(start(s, ["C-hold-ato", "C-decline-mule", "C-approve-none", "C-decline-scam"]))
+    st, b = await decide_event(transfer(s, 2, 1, 600))
+    check("strictest wins, reasons of DECLINE rules only",
+          (b["decision"], b["reason_codes"], b["matched_rules"]),
+          ("DECLINE", ["MULE_ACTIVITY", "SOCIAL_ENGINEERING_SCAM"],
+           ["C-hold-ato", "C-decline-mule", "C-approve-none", "C-decline-scam"]))
+    s = "S-clar-2"
+    await decide_event(start(s, ["C-approve-none", "C-hold-none"]))
+    st, b = await decide_event(transfer(s, 2, 1, 600))
+    check("winning HOLD rule says NONE -> [NONE]", (b["decision"], b["reason_codes"]), ("HOLD", ["NONE"]))
+    s = "S-clar-3"
+    await decide_event(start(s, ["C-hold-none", "C-hold-ato"]))
+    st, b = await decide_event(transfer(s, 2, 1, 600))
+    check("NONE dropped when a real reason exists", b["reason_codes"], ["ACCOUNT_TAKEOVER"])
+    # 3: a duplicate may differ only in received_at
+    s = "S-clar-4"
+    await decide_event(start(s, []))
+    ev = transfer(s, 2, 1, 100)
+    first = await decide_event(copy.deepcopy(ev))
+    ev["received_at"] = ts(7)
+    check("duplicate with different received_at replays", await decide_event(ev), first)
+
+
 async def main():
-    for t in (t_validation, t_duplicates_and_gap, t_ledger, t_internal_and_fraud_payee, t_types, t_audit_fixes, t_ruleset_shape):
+    for t in (t_validation, t_duplicates_and_gap, t_ledger, t_internal_and_fraud_payee, t_types, t_audit_fixes, t_ruleset_shape, t_clarifications):
         await t()
     print(f"{N - len(FAILS)}/{N} checks passed")
     raise SystemExit(1 if FAILS else 0)
