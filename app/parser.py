@@ -226,7 +226,7 @@ def clean_condition(s):
     s = s.strip(" ,.;:")
     s = re.sub(r"^(?:and\s+|,\s*)*(?:only\s+)?(?:if|when|whenever|in\s+case)\b\s*", "", s, flags=re.I)
     s = re.sub(r"[\s,;.:]*\bthen\b[\s,;.:]*$", "", s, flags=re.I)
-    s = re.sub(r"\s*,?\s*and\s*$", "", s, flags=re.I)
+    s = re.sub(r"\s*,?\s*\band\s*$", "", s, flags=re.I)
     return s.strip(" ,.;:")
 
 
@@ -284,7 +284,7 @@ def premask(s, ctx):
         return ctx.slot("CMP", (op, n)) + units + " "
     s = re.sub(rf"(?<![\w.])(-?\d+)({UNIT}*)\s+or\s+(more|less|fewer|greater|lower|higher)\b", cmp_sub, s, flags=re.I)
     # lists of event kinds: "transfers or MFS cash-outs", "logins or transfers"
-    s = re.sub(rf"\b({EVENT_NOUN_RE})((?:\s*,\s*|\s*,?\s*(?:or|and)\s+)(?:(?:made|sent|did|had|used|a|an)\s+)?(?:{EVENT_NOUN_RE}))+",
+    s = re.sub(rf"\b({EVENT_NOUN_RE})((?:\s*,\s*|\s*,?\s*(?:or|and)\s+)(?:(?:made|sent|did|had|used|a|an)\s+){{0,2}}(?:{EVENT_NOUN_RE}))+",
                lambda m: ctx.slot("EVL", m.group(0), m.group(0)), s, flags=re.I)
     # group intros
     s = re.sub(r"\bit\s+is\s+not\s+the\s+case\s+that\b", " ⟪NOT⟫ ", s, flags=re.I)
@@ -612,6 +612,9 @@ def identify_fact(fact_text, full, op, value, filt_cmp, raw):
                     "the segment") and vals <= SEGMENT_VALUES:
             return "event.customer.segment"
     full_l = full.lower()
+    # "3 times the average": the rule language cannot compare two facts, so do not guess
+    if re.search(r"\b(?:\d+\s+times|twice|double|triple|half)\s+(?:the|their|its|his|her|what|as\s+much)\b", full_l):
+        raise ParseFail("compares the event with another fact")
     window_m = re.search(r"\b(?:in|during|over)\s+the\s+(?:last\s+|past\s+|previous\s+)?(\d+)\s+minutes?\b", full_l)
     window = int(window_m.group(1)) if window_m else None
 
@@ -620,6 +623,9 @@ def identify_fact(fact_text, full, op, value, filt_cmp, raw):
     if nat is not None:
         return nat
 
+    if re.search(r"last\s+(?:active|activity|activ\w*|seen\s+active)|before\s+tonight|\binactive\b|\bdormant\b", full_l) \
+            and not re.search(r"\bminutes?\b", full_l):
+        return "event.customer.last_active_days"
     since = re.search(r"\bminutes?\s+(?:ago|since|have\s+passed|had\s+passed|passed|after)\b|\bsince\s+(?:the|their|its|this|that)\s+(?:customer'?s?\s+|account'?s?\s+)?(?:latest|last|most\s+recent|previous)\b", full_l)
     hist = window is not None or since or re.search(
         r"\b(?:latest|most\s+recent|last|previous|earlier)\b.*\b(?:memo|note|method|device|transfer|cash-?out|reset)", full_l)
@@ -647,6 +653,9 @@ def identify_fact(fact_text, full, op, value, filt_cmp, raw):
         return "counterparty.is_new"
     if re.search(r"confirmed", full_l) and re.search(r"fraud", full_l):
         return "counterparty.confirmed_fraud"
+    if re.search(r"city_or_district", full_l) and not re.search(r"usual|home|lives|normally|regular", full_l) \
+            and re.search(r"where|made|happened|took\s+place|this\s+event|sent\s+from|came\s+from", full_l):
+        return "event.geo"
     if re.search(r"usual\s+city|home\s+(?:city|district|area)|city_or_district|home_geo|lives", full_l):
         if re.search(r"whether|made\s+(?:in|from)|is\s+(?:in|at)|from\s+home|is\s+home", full_l) and isinstance(value, bool):
             return "txn.geo_is_home"
@@ -663,6 +672,9 @@ def natural_leaf(full_l, op, value, raw):
         return {"fact": "counterparty.is_new", "op": "eq", "value": True}
     if re.search(r"\b(?:has|have|had)\s+(?:already\s+)?paid\b.*\bbefore\b|\balready\s+paid\b|paid\s+before", full_l):
         return {"fact": "counterparty.is_new", "op": "eq", "value": False}
+    m = re.search(r"\bpayee\s+is\s+(not\s+)?(?:a\s+)?new(?:\s+one)?\s*$|\bpayee\s+is\s+(not\s+)?someone\s+new\s*$", full_l)
+    if m:
+        return {"fact": "counterparty.is_new", "op": "eq", "value": not (m.group(1) or m.group(2))}
     if re.search(r"confirmed", full_l) and re.search(r"fraud", full_l):
         neg = re.search(r"\bnot\b|n't\b|\bnever\b", full_l)
         return {"fact": "counterparty.confirmed_fraud", "op": "eq", "value": not neg}
@@ -716,13 +728,14 @@ def identify_feature(full_l, window, since, filt_cmp):
         raise ParseFail("since what?")
 
     # latest-value features
-    if re.search(r"\bmemo\b|\bnote\b", full_l):
+    if re.search(r"\bmemo\b|\bnote\b|free\s+text|the\s+customer\s+wrote", full_l):
         if "MFS_CASHOUT" in types:
             return "f.last_out_memo"
         return "f.last_memo"
     if re.search(r"\bmethod\b|reset\s+(?:by|with|using|through|via)", full_l) and re.search(r"reset", full_l):
         return "f.last_reset_method"
-    if re.search(r"new\s+device", full_l) and re.search(r"device\s+change|changed|moved|switch", full_l):
+    if (re.search(r"new\s+device", full_l) and re.search(r"device\s+change|changed|moved|switch", full_l)) \
+            or re.search(r"device\s+(?:that\s+)?(?:the\s+customer|they|the\s+account)\s+(?:moved|switched|changed)\s+(?:over\s+)?to", full_l):
         return "f.new_device"
 
     if re.search(r"\bdifferent\b|\bdistinct\b|\bunique\b|\bseparate\b", full_l):
@@ -820,13 +833,16 @@ EVENT_FIELDS = [
     (r"remittance\s+came\s+from|source\s+country|country\s+(?:the\s+)?remittance|sent\s+from\s+abroad", "event.source_country"),
     (r"\bagent\b", "event.agent_id"),
     (r"salary|who\s+paid\s+the\s+salary", "event.source"),
+    (r"entry\s+mode|how\s+the\s+card\s+was\s+used|how\s+the\s+payment\s+was\s+made", "event.entry_mode"),
     (r"\bcard\b", "event.card_id"),
-    (r"entry\s+mode|how\s+the\s+card\s+was\s+used", "event.entry_mode"),
     (r"payee'?s?\s+bank|bank\s+of\s+the\s+payee|receiving\s+bank", "event.counterparty.bank"),
     (r"payee'?s?\s+name|name\s+of\s+the\s+payee|payee\s+is\s+called", "event.counterparty.name"),
     (r"payee'?s?\s+account|account\s+of\s+the\s+payee", "event.counterparty.account_id"),
+    (r"account\s+(?:that\s+)?(?:the\s+)?(?:payment|money|transfer|cash-?out|funds)\s+(?:comes|came|goes\s+out|is\s+sent|is\s+taken)\s+from"
+     r"|account\s+(?:it|this)\s+(?:comes|is\s+sent)\s+from|sending\s+account|paying\s+account", "event.account_id"),
+    (r"^(?:the\s+)?payee$|^(?:the\s+)?payee\s+account$", "event.counterparty.account_id"),
     (r"\brail\b", "event.rail"),
-    (r"\bmemo\b|\bnote\b", "event.memo"),
+    (r"\bmemo\b|\bnote\b|free\s+text|the\s+customer\s+wrote|text\s+(?:the\s+customer|they)\s+(?:wrote|typed|added)", "event.memo"),
     (r"\bsegment\b", "event.customer.segment"),
     (r"age\s+band|\bage\b", "event.customer.age_band"),
     (r"account\s+(?:was\s+)?opened|account'?s?\s+age|account\s+age|age\s+of\s+the\s+account|days\s+old", "event.customer.account_age_days"),
